@@ -951,7 +951,8 @@ function buildFountain(scene) {
   group.add(basin, water, column, orb);
   group.position.y = 0.22;
   scene.add(group);
-  return orb;
+  // 뒤에서 보기에서 시야를 가릴 때 비쳐 보이게 하려고 재질을 돌려준다 (분수대만 쓰는 재질)
+  return { orb, solid: [basin.material, column.material], water: waterMat };
 }
 
 function buildDecorations(scene) {
@@ -1167,7 +1168,8 @@ function buildDecorations(scene) {
   }
 
   const houses = HOUSES.map(([x, z, bodyColor]) => buildHouse(scene, x, z, bodyColor));
-  return { orb: buildFountain(scene), trees, treeRefs, houses };
+  const fountain = buildFountain(scene);
+  return { orb: fountain.orb, fountain, trees, treeRefs, houses };
 }
 
 function disposeScene(scene, renderer) {
@@ -1497,6 +1499,7 @@ export default function GameWorld({
     // (카메라를 그 앞까지 당기면 줄기·벽이 화면을 막고 캐릭터가 화면을 꽉 채워 답답했다.
     //  집은 지나갈 수 없는 곳이라 아주 감추지 않고 윤곽을 남긴다.)
     const NEAR_CAM = 2.3; // 카메라에서 이만큼(+제 반지름) 안쪽에 선 것은 화면을 크게 덮는다
+    const fountainFade = { k: 1, want: 1 }; // 광장 분수대 { k(지금 또렷함 0~1), want }
     const hideM = new THREE.Matrix4();
     const hideP = new THREE.Vector3();
     const hideQ = new THREE.Quaternion();
@@ -1557,6 +1560,53 @@ export default function GameWorld({
             material.needsUpdate = true;
           }
           material.opacity = 0.14 + 0.86 * h.k;
+        }
+      }
+      // 광장 한가운데 분수대(0, 0): 캐릭터는 2.1 안쪽으로 못 들어가지만 카메라는 그 위·뒤에 설 수 있다.
+      // 그러면 수반이 화면 아래를, 기둥·물구슬이 캐릭터를 덮는다 → 집처럼 비쳐 보이게 했다가 되돌린다.
+      {
+        const fo = fountainFade;
+        let want = 1;
+        if (Math.abs(px) < 12 && Math.abs(pz) < 12) {
+          const slack = fo.want < 1 ? 0.35 : 0; // 한번 비친 분수대는 조금 더 비켜나야 되돌아온다
+          if (Math.hypot(cx, cz) < 2.8 + slack) want = 0; // 카메라가 수반 위·코앞
+          else {
+            const u = -(px * dx + pz * dz) / len2; // 분수대 한가운데를 캐릭터(0)→카메라(1) 선에 내린 자리
+            if (u > 0.04) {
+              const uc = Math.min(u, 1.12);
+              const d = Math.hypot(px + dx * uc, pz + dz * uc);
+              // 기둥·물구슬(꼭대기 2.3): 발을 보는 시선(캐릭터 발 0 → 카메라 cy)이 그보다 낮게 지나면 몸을 가린다
+              if (d < 0.75 + slack && cy * uc < 2.35 + slack) want = 0;
+              else {
+                // 수반(반지름 1.8, 윗면 0.92): 캐릭터 쪽 가장자리에서 발을 보는 시선이 낮으면 다리를 덮는다
+                const R = 2.15 + slack;
+                if (d < R) {
+                  const len = Math.sqrt(len2);
+                  const near = Math.max(0, uc * len - Math.sqrt(R * R - d * d));
+                  if ((cy * near) / len < 0.6 + slack * 0.5) want = 0;
+                }
+              }
+            }
+          }
+        }
+        fo.want = want;
+        if (fo.k !== want) {
+          fo.k += (want - fo.k) * 0.25;
+          if (Math.abs(fo.k - want) < 0.02) fo.k = want;
+          const see = fo.k < 1;
+          const alpha = 0.14 + 0.86 * fo.k;
+          const { solid, water } = decor.fountain;
+          for (let m = 0; m < solid.length; m += 1) {
+            const material = solid[m];
+            if (material.transparent !== see) {
+              material.transparent = see;
+              material.depthWrite = !see;
+              material.needsUpdate = true;
+            }
+            material.opacity = alpha;
+          }
+          water.depthWrite = !see; // 물은 본디 비치는 재질(0.85)
+          water.opacity = 0.85 * alpha;
         }
       }
       for (let i = 0; i < canopies.length; i += 1) {
@@ -1866,6 +1916,7 @@ export default function GameWorld({
         solids,
         canopies,
         get houseBoxes() { return houseBoxes.map(({ x, z, cos, sin, k }) => ({ x, z, cos, sin, k })); },
+        get fountain() { return { ...fountainFade }; },
         fogs: () => fogsRef.current.map((f) => ({ x: f.x, z: f.z, cleared: !!f.cleared, see: fogRefs.current.get(f.id)?.see ?? 1 })),
         npcs: () => {
           const out = [];
