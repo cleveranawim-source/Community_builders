@@ -3616,3 +3616,66 @@ button.album-cell:focus-visible .album-pic {
   .scene-card img,
   .ending-art { animation: none; }
 }
+
+/* ---------- 보는 방법 고르기 (2026-11-29: 위에서 보기 / 뒤에서 보기) ---------- */
+.view-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  text-align: left;
+}
+.view-picker > span {
+  flex: none;
+  color: #e2e8f0;
+  font-size: 14px;
+  font-weight: 900;
+  word-break: keep-all;
+}
+.view-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  flex: 1;
+  max-width: 250px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .08);
+  border: 1px solid rgba(255, 255, 255, .14);
+}
+.view-seg button {
+  min-height: 38px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  color: #cbd5e1;
+  background: transparent;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 900;
+  word-break: keep-all;
+  cursor: pointer;
+}
+/* 고른 쪽 = 지금 켜진 것(민트) */
+.view-seg button.on {
+  color: #06281a;
+  background: #3FE5A0;
+}
+.view-seg button:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+.intro-help em { font-style: normal; color: #86efac; }
+.confirm-box .view-picker { margin-top: 12px; padding: 0 2px; }
+.confirm-box p.view-hint { margin-top: 8px; color: #86efac; font-size: 13px; }
+
+/* 작은 지도: 뒤에서 보기에서 내가 보는 쪽 (부채꼴) */
+.mini-map .mini-head {
+  position: absolute;
+  z-index: 1;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: conic-gradient(from -32deg, rgba(250, 204, 21, .78) 0 64deg, transparent 64deg);
+  -webkit-mask: radial-gradient(circle, #000 0 62%, transparent 70%);
+  mask: radial-gradient(circle, #000 0 62%, transparent 70%);
+  pointer-events: none;
+}

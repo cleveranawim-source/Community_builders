@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { quests, fogSeeds, easterEggs, lostItems, HALF } from "./data/index.js";
 import { clamp } from "./lib/utils.js";
 
@@ -186,20 +187,29 @@ function easeOutBack(x) {
 
 // 청키(복셀풍) 캐릭터: 얼굴·앞머리·발끝은 앞(-z), 뒷머리·백팩은 뒤(+z)로
 // 앞뒤가 한눈에 구분되고, 팔다리는 어깨/골반 피벗으로 걷기 애니메이션이 가능하다.
-function createCharacterModel({ color, hair = 0x26314d, player = false }) {
+// rich(3인칭에서만 켠다): 뒤에서 가까이 봐도 사람으로 읽히게 뒷머리·귀·모자 끈·배낭을 다듬고,
+// 어두운 안개 속에서 머리·옷이 까맣게 뭉개지지 않도록 제 색을 조금 띄운다.
+// (위에서 보는 화면은 rich 를 켜지 않아 예전 모습 그대로다)
+function createCharacterModel({ color, hair = 0x26314d, player = false, rich = false }) {
   const group = new THREE.Group();
-  const skinMat = mat(0xffd9bd, { roughness: 0.72 });
-  const outfitMat = mat(color, { roughness: 0.6 });
-  const pantsMat = mat(0x2b3a55, { roughness: 0.75 });
-  const hairMat = mat(hair, { roughness: 0.85 });
-  const shoeMat = mat(0x212c3f, { roughness: 0.55 });
+  const lift = (c, k) => (rich ? { emissive: new THREE.Color(c), emissiveIntensity: k } : {});
+  const box = (w, h, d, x, y, z) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y, z);
+    return g;
+  };
+  const skinMat = mat(0xffd9bd, { roughness: 0.72, ...lift(0xb9794f, 0.22) });
+  const outfitMat = mat(color, { roughness: 0.6, ...lift(color, 0.16) });
+  const pantsMat = mat(0x2b3a55, { roughness: 0.75, ...lift(0x2b3a55, 0.5) });
+  const hairMat = mat(hair, { roughness: 0.85, ...lift(hair, 0.7) });
+  const shoeMat = mat(0x212c3f, { roughness: 0.55, ...lift(0x212c3f, 0.5) });
   const scleraMat = mat(0xffffff, { roughness: 0.3 });
   const pupilMat = mat(0x141d2e, { roughness: 0.3 });
   const browMat = mat(0x2a2016, { roughness: 0.6 });
   const smileMat = mat(0xc65b66, { roughness: 0.5 });
   const blushMat = new THREE.MeshBasicMaterial({ color: 0xff9d9d, transparent: true, opacity: 0.5 });
-  const capMat = mat(0xf59e0b, { roughness: 0.55 });
-  const packMat = mat(0xef4444, { roughness: 0.6 });
+  const capMat = mat(0xf59e0b, { roughness: 0.55, ...lift(0xf59e0b, 0.16) });
+  const packMat = mat(0xef4444, { roughness: 0.6, ...lift(0xef4444, 0.16) });
 
   let ring = null;
   const shadow = new THREE.Mesh(
@@ -254,14 +264,35 @@ function createCharacterModel({ color, hair = 0x26314d, player = false }) {
   const head = new THREE.Group();
   head.position.y = 1.02;
 
-  const face = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.58, 0.6), skinMat);
+  // rich: 귀를 얼굴 덩어리에 합친다 (그리기 횟수는 그대로)
+  const faceGeo = rich
+    ? mergeGeometries([
+        new THREE.BoxGeometry(0.66, 0.58, 0.6),
+        box(0.07, 0.15, 0.12, -0.35, -0.04, -0.03),
+        box(0.07, 0.15, 0.12, 0.35, -0.04, -0.03),
+      ])
+    : new THREE.BoxGeometry(0.66, 0.58, 0.6);
+  const face = new THREE.Mesh(faceGeo, skinMat);
   face.position.y = 0.29;
   face.castShadow = true;
 
   const hairTop = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.26, 0.66), hairMat);
   hairTop.position.set(0, 0.56, 0);
   hairTop.castShadow = true;
-  const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.5, 0.18), hairMat);
+  // rich: 통짜 판 대신 짧은 단발 — 목덜미가 보이고 머리끝이 들쭉날쭉하다 (한 덩어리로 합침)
+  const hairBack = new THREE.Mesh(
+    rich
+      ? mergeGeometries([
+          box(0.72, 0.3, 0.18, 0, 0.1, 0), // 뒤통수
+          box(0.2, 0.1, 0.16, -0.25, -0.09, 0), // 머리끝: 왼쪽
+          box(0.24, 0.15, 0.17, 0, -0.11, 0.005), // 가운데(조금 길게)
+          box(0.2, 0.08, 0.16, 0.25, -0.08, 0), // 오른쪽
+          box(0.06, 0.25, 0.2, -0.345, 0.08, -0.13), // 옆머리
+          box(0.06, 0.25, 0.2, 0.345, 0.08, -0.13),
+        ])
+      : new THREE.BoxGeometry(0.72, 0.5, 0.18),
+    hairMat
+  );
   hairBack.position.set(0, 0.28, 0.26);
   hairBack.castShadow = true;
   const fringe = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.13, 0.08), hairMat);
@@ -305,6 +336,15 @@ function createCharacterModel({ color, hair = 0x26314d, player = false }) {
   rightBlush.rotation.y = Math.PI;
 
   head.add(face, hairTop, hairBack, fringe, leftEye, rightEye, leftBrow, rightBrow, smile, leftBlush, rightBlush);
+  if (rich) {
+    // 머릿결: 뒤통수에 한 줄 밝은 윤기
+    const sheen = new THREE.Color(hair).lerp(new THREE.Color(0xffffff), 0.13);
+    const shine = new THREE.Mesh(
+      mergeGeometries([box(0.34, 0.028, 0.012, -0.04, 0.44, 0.352), box(0.12, 0.022, 0.012, 0.1, 0.385, 0.352)]),
+      mat(sheen, { roughness: 0.5, emissive: sheen, emissiveIntensity: 0.16 })
+    );
+    head.add(shine);
+  }
 
   group.add(shadow, leftLeg, rightLeg, body, placket, leftArm, rightArm, head);
 
@@ -319,9 +359,34 @@ function createCharacterModel({ color, hair = 0x26314d, player = false }) {
     const pack = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.44, 0.22), packMat);
     pack.position.set(0, 0.78, 0.3);
     pack.castShadow = true;
-    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.06), mat(0xfca5a5, { roughness: 0.6 }));
+    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.06), mat(0xfca5a5, { roughness: 0.6, ...lift(0xfca5a5, 0.14) }));
     pocket.position.set(0, 0.68, 0.43);
     group.add(pack, pocket);
+
+    if (rich) {
+      // 모자: 꼭지 단추 + 뒤쪽 조임 끈
+      const capTrim = new THREE.Mesh(
+        mergeGeometries([box(0.15, 0.05, 0.15, 0, 0.745, 0), box(0.3, 0.04, 0.03, 0, 0.555, 0.345)]),
+        mat(0xfff1c9, { roughness: 0.5, ...lift(0xfff1c9, 0.22) })
+      );
+      head.add(capTrim);
+      // 배낭: 덮개 + 옆 주머니 (한 덩어리)
+      const packTrim = new THREE.Mesh(
+        mergeGeometries([
+          box(0.43, 0.13, 0.25, 0, 0.965, 0.3),
+          box(0.07, 0.2, 0.15, -0.235, 0.69, 0.3),
+          box(0.07, 0.2, 0.15, 0.235, 0.69, 0.3),
+        ]),
+        mat(0xc93434, { roughness: 0.62, ...lift(0xc93434, 0.18) })
+      );
+      packTrim.castShadow = true;
+      // 어두운 길에서 등이 보이도록 빛을 받는 띠
+      const band = new THREE.Mesh(
+        box(0.3, 0.04, 0.02, 0, 0.855, 0.42),
+        mat(0xfff3b0, { roughness: 0.3, emissive: new THREE.Color(0xffe08a), emissiveIntensity: 0.9 })
+      );
+      group.add(packTrim, band);
+    }
 
     const tri = new THREE.Shape();
     tri.moveTo(-0.16, 0);
@@ -352,6 +417,39 @@ function createCharacterModel({ color, hair = 0x26314d, player = false }) {
     group,
     parts: { leftArm, rightArm, leftLeg, rightLeg, body, head, ring },
   };
+}
+
+// 3인칭 전용: 「신뢰의 빛」이 어디서 나오는지 보이도록 배낭에 꽂은 작은 등불
+function createTrustLantern(glowTex) {
+  const group = new THREE.Group();
+  const woodMat = mat(0x7a5632, { roughness: 0.8, emissive: new THREE.Color(0x7a5632), emissiveIntensity: 0.3 });
+  const box = (w, h, d, x, y, z) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y, z);
+    return g;
+  };
+  // 막대 + 가로대 (한 덩어리)
+  const frame = new THREE.Mesh(mergeGeometries([box(0.045, 1.12, 0.045, 0, 0.56, 0), box(0.3, 0.04, 0.04, 0.12, 1.12, 0)]), woodMat);
+  frame.castShadow = true;
+  const pivot = new THREE.Group(); // 가로대 끝에 매달려 살짝 흔들린다
+  pivot.position.set(0.24, 1.11, 0);
+  const capGeo = new THREE.ConeGeometry(0.135, 0.09, 4);
+  capGeo.rotateY(Math.PI / 4);
+  capGeo.translate(0, -0.085, 0);
+  const metal = new THREE.Mesh(
+    mergeGeometries([box(0.016, 0.07, 0.016, 0, -0.035, 0), capGeo, box(0.18, 0.03, 0.18, 0, -0.325, 0)]),
+    mat(0x4a3b2a, { roughness: 0.6, emissive: new THREE.Color(0x6b4a2b), emissiveIntensity: 0.4 })
+  );
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffe2a0, fog: false });
+  const flame = new THREE.Mesh(box(0.17, 0.2, 0.17, 0, -0.22, 0), flameMat);
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: glowTex, color: 0xffc777, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+  );
+  glow.position.set(0, -0.22, 0);
+  glow.scale.set(2.4, 2.4, 1);
+  pivot.add(metal, flame, glow);
+  group.add(frame, pivot);
+  return { group, pivot, glow, flameMat };
 }
 
 function createFogModel() {
@@ -528,6 +626,52 @@ function createLostMarker(emoji) {
   return { group, item, q };
 }
 
+// [맛보기] 어두운 안개 뭉치 그림: 흐린 덩어리 여러 개를 겹쳐 울퉁불퉁한 안개 띠를 만든다
+function makeMistTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  const rand = mulberry32(77);
+  for (let i = 0; i < 11; i += 1) {
+    const r = 40 + rand() * 36;
+    const x = 128 + (rand() - 0.5) * 100;
+    const y = 128 + (rand() - 0.5) * 68;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, "rgba(255,255,255,0.34)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+// [맛보기] 둥근 빛 그림 (ring=true 면 가장자리만 밝은 물결 띠)
+function makeGlowTexture(ring = false) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  const grad = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  if (ring) {
+    grad.addColorStop(0, "rgba(255,255,255,0)");
+    grad.addColorStop(0.55, "rgba(255,255,255,0.05)");
+    grad.addColorStop(0.86, "rgba(255,255,255,0.9)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+  } else {
+    grad.addColorStop(0, "rgba(255,255,255,1)");
+    grad.addColorStop(0.25, "rgba(255,255,255,0.55)");
+    grad.addColorStop(0.6, "rgba(255,255,255,0.14)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createMistCocoon() {
   const group = new THREE.Group();
   const material = new THREE.MeshStandardMaterial({
@@ -587,6 +731,7 @@ function addInstancedByChunk(scene, { geometry, material, items, size, xz, place
     mesh.receiveShadow = receive;
     mesh.matrixAutoUpdate = false; // 움직이지 않는 묶음: 매 프레임 행렬 계산 생략
     mesh.computeBoundingSphere(); // 구역 크기에 맞는 판정 범위
+    mesh.userData.chunk = true;
     scene.add(mesh);
     meshes.push(mesh);
   });
@@ -779,6 +924,8 @@ function buildHouse(scene, x, z, bodyColor) {
   group.position.set(x, groundHeight(x, z) + 0.21, z);
   group.rotation.y = Math.atan2(x, z);
   scene.add(group);
+  // 뒤에서 보기에서 시야를 가릴 때 비쳐 보이게 하려고 재질을 돌려준다 (집마다 따로 만든 재질)
+  return { group, mats: [body.material, roof.material, door.material, windowMat] };
 }
 
 function buildFountain(scene) {
@@ -840,16 +987,19 @@ function buildDecorations(scene) {
   const chunked = (options) => addInstancedByChunk(scene, { size: DECOR_CHUNK, ...options });
 
   const leafShades = [0x4fae68, 0x5cbd74, 0x3f9e5c, 0x6ac97f];
+  // 나무마다 줄기·잎이 [묶음, 몇 번째]인지 — 뒤에서 보기에서 시야를 가리는 나무를 잠깐 줄일 때 쓴다
+  const treeRefs = trees.map(() => ({ trunk: null, leaf: null }));
   chunked({
     geometry: new THREE.CylinderGeometry(0.16, 0.22, 1.3, 7),
     material: mat(0x8b6138, { roughness: 0.9 }),
     items: trees,
     xz: pairXZ,
     cast: true,
-    place: (mesh, i, [x, z, r]) => {
+    place: (mesh, i, [x, z, r], index) => {
       const s = 0.8 + r * 0.6;
       matrix.compose(pos.set(x, groundHeight(x, z) + 0.65 * s, z), quat, scale.set(s, s, s));
       mesh.setMatrixAt(i, matrix);
+      treeRefs[index].trunk = [mesh, i];
     },
   });
   chunked({
@@ -863,6 +1013,7 @@ function buildDecorations(scene) {
       matrix.compose(pos.set(x, groundHeight(x, z) + 1.72 * s, z), quat, scale.set(s, s * 0.94, s));
       mesh.setMatrixAt(i, matrix);
       mesh.setColorAt(i, color.setHex(leafShades[index % leafShades.length]));
+      treeRefs[index].leaf = [mesh, i];
     },
   });
 
@@ -1015,8 +1166,8 @@ function buildDecorations(scene) {
     scene.add(lantern);
   }
 
-  HOUSES.forEach(([x, z, bodyColor]) => buildHouse(scene, x, z, bodyColor));
-  return buildFountain(scene);
+  const houses = HOUSES.map(([x, z, bodyColor]) => buildHouse(scene, x, z, bodyColor));
+  return { orb: buildFountain(scene), trees, treeRefs, houses };
 }
 
 function disposeScene(scene, renderer) {
@@ -1070,6 +1221,7 @@ export default function GameWorld({
   projectiles,
   onSync,
   onBlocked,
+  view = "top", // "top" = 위에서 보기(예전 그대로) · "third" = 뒤에서 보기(3인칭)
 }) {
   const mountRef = useRef(null);
   const sceneRef = useRef(null);
@@ -1096,25 +1248,101 @@ export default function GameWorld({
     const mount = mountRef.current;
     const scene = new THREE.Scene();
     // 초반에는 안개가 짙고, 미션이 풀릴수록 걷힌다 (rAF에서 progress 따라 보간)
-    scene.background = new THREE.Color(0xbfd6e4);
-    scene.fog = new THREE.Fog(0xbfd6e4, 24, 60);
-    const skyFrom = new THREE.Color(0xbfd6e4);
+    const view3 = view === "third";
+    const skyStart = view3 ? 0x15173a : 0xbfd6e4; // 3인칭: 어두운 안개에서 시작
+    scene.background = new THREE.Color(skyStart);
+    scene.fog = new THREE.Fog(skyStart, 24, 60);
+    const skyFrom = new THREE.Color(skyStart);
     const skyTo = new THREE.Color(0xcdeeff);
     const skyNow = new THREE.Color();
+    // [맛보기] 어두운 안개(밤) → 걷히기 시작(짙은 보라) → 새벽 안개(살구) → 맑은 낮
+    const SKY_STOPS = [
+      [0, new THREE.Color(0x15173a)],
+      [0.3, new THREE.Color(0x3d3a70)],
+      [0.58, new THREE.Color(0xe7a98f)],
+      [1, new THREE.Color(0xcdeeff)],
+    ];
+    const skyAt = (p, out) => {
+      for (let i = 1; i < SKY_STOPS.length; i += 1) {
+        if (p <= SKY_STOPS[i][0] || i === SKY_STOPS.length - 1) {
+          const [a, ca] = SKY_STOPS[i - 1];
+          const [b, cb] = SKY_STOPS[i];
+          return out.copy(ca).lerp(cb, clamp((p - a) / (b - a), 0, 1));
+        }
+      }
+      return out;
+    };
+    const smooth = (a, b, x) => {
+      const k = clamp((x - a) / (b - a), 0, 1);
+      return k * k * (3 - 2 * k);
+    };
 
     const aspect = mount.clientWidth / mount.clientHeight || 1;
     // ?zoom=2 처럼 붙이면 확대 (수업 시연·검증용)
-    const zoom = Math.max(0.5, Math.min(4, parseFloat(new URLSearchParams(window.location.search).get("zoom")) || 1));
+    const params = new URLSearchParams(window.location.search);
+    const zoom = Math.max(0.5, Math.min(4, parseFloat(params.get("zoom")) || 1));
     const cameraSize = 18.5 / zoom;
-    const camera = new THREE.OrthographicCamera(
-      (-cameraSize * aspect) / 2,
-      (cameraSize * aspect) / 2,
-      cameraSize / 2,
-      -cameraSize / 2,
-      0.1,
-      400
-    );
+    // 3인칭(view="third"): 캐릭터 뒤에서 따라가는 시점 (캐릭터가 화면 높이의 1/3쯤)
+    // 아래 주소 값들은 3인칭에서만 듣는 미리 보기용이다.
+    //         ?trust=0~1 : 「신뢰의 빛」 단계를 미리 보기 (없으면 실제 진행도)
+    //         ?demo=lift : 신뢰가 한 칸씩 오르며 안개가 걷히는 모습을 저절로 보여 줌 (L 키 = 한 칸 올리기, K 키 = 내리기)
+    //         ?lit=N     : 앞의 N곳을 「도운 곳」으로 보고 등불을 켜 봄 (등불 모습만 미리 보기)
+    const trustParam = parseFloat(params.get("trust"));
+    const demoLift = view3 && params.get("demo") === "lift";
+    const litParam = view3 ? parseInt(params.get("lit"), 10) || 0 : 0;
+    let trustOverride = demoLift ? 0 : Number.isFinite(trustParam) ? trustParam : null;
+    const trustNow = () => clamp(trustOverride != null ? trustOverride : progressRef.current || 0, 0, 1);
+    let demoClock = 0;
+    // 3인칭 구도: 화면 배치마다 머리·발·지평선이 화면 높이의 어디쯤 올지 먼저 정하고,
+    // 거기서 카메라 거리·높이·기울기를 거꾸로 셈한다. 아래 가운데에 쌓이는 미션 배너·들고 있는 물건·
+    // 알림(위에서 보기 기준으로 자리 잡은 것들)이 크게 보이는 캐릭터를 덮지 않게 하려는 것이다.
+    const V3 = { dist: 5.6, height: 2.9, fov: 50, mid: 0, turn: 1.7 };
+    const frameV3 = (w, h) => {
+      const portrait = h > w && w <= 860; // 휴대폰·태블릿 세로: 위 패널과 아래 조작 단추 사이가 좁다
+      const low = !portrait && h < 500; // 휴대폰 가로
+      // 머리·발·지평선이 올 자리(화면 높이에 대한 비율). 휴대폰은 위 패널(약 200px)·알림(가로 화면 위 52~91px)과
+      // 아래 「들고 있는 물건」 줄 사이에 들어가야 해서 픽셀로 한 번 더 막는다.
+      const f = portrait
+        ? { head: w <= 520 ? Math.max(0.3, 214 / h) : 0.3, feet: Math.min(0.54, (h - 260) / h), hor: 0.14, fov: 64 }
+        : low
+          ? { head: Math.max(0.25, 104 / h), feet: Math.min(0.6, (h - 154) / h), hor: 0.12, fov: 50 }
+          : { head: 0.28, feet: 0.68, hor: 0.2, fov: 50 };
+      f.feet = Math.max(f.feet, f.head + 0.15); // 아주 낮은 화면에서도 캐릭터가 점처럼 작아지지 않게
+      f.hor = Math.min(f.hor, f.head - 0.1);
+      const T = Math.tan((f.fov * Math.PI) / 360);
+      const below = (frac) => Math.atan((frac - 0.5) * 2 * T); // 화면 높이 비율 → 시선 축에서 아래로 몇 라디안
+      const pitch = -below(f.hor);
+      const feetT = Math.tan(pitch + below(f.feet)); // = 카메라 높이 / 거리
+      const headT = Math.tan(pitch + below(f.head)); // = (카메라 높이 - 키) / 거리
+      const dist = 2.05 / (feetT - headT);
+      const height = dist * feetT;
+      V3.fov = f.fov;
+      V3.dist = dist / zoom;
+      V3.height = 1 + (height - 1) / zoom;
+      V3.mid = Math.atan2(height - 1, dist) - pitch; // 몸 한가운데(높이 1)가 시선 축에서 아래로 떨어진 각
+    };
+    frameV3(mount.clientWidth || 1280, mount.clientHeight || 720);
+    let camYaw = (playerRef.current?.dir ?? 0) + 0.35;
+    let camLift = 0; // 화면을 위아래로 끌어 올려다보기(-)·내려다보기(+)
+    const camera = view3
+      ? new THREE.PerspectiveCamera(V3.fov, aspect, 0.1, 180)
+      : new THREE.OrthographicCamera(
+          (-cameraSize * aspect) / 2,
+          (cameraSize * aspect) / 2,
+          cameraSize / 2,
+          -cameraSize / 2,
+          0.1,
+          400
+        );
     camera.position.set(7.8, 8.4, 7.8);
+    if (view3) {
+      const at = (params.get("at") || "").split(",").map(Number);
+      if (import.meta.env.DEV && at.length === 2 && at.every(Number.isFinite)) { playerRef.current.x = at[0]; playerRef.current.z = at[1]; }
+      const yaw = parseFloat(params.get("yaw"));
+      if (Number.isFinite(yaw)) camYaw = yaw;
+      const pl = playerRef.current;
+      camera.position.set(pl.x + Math.sin(camYaw) * V3.dist, V3.height, pl.z + Math.cos(camYaw) * V3.dist);
+    }
     // 저사양·발열 완화: 코어 수가 적거나 좁은 화면이면 저사양으로 판단
     const lowPower =
       (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
@@ -1159,6 +1387,32 @@ export default function GameWorld({
     const rim = new THREE.DirectionalLight(0x88c7ff, 1.3);
     rim.position.set(-8, 6, -8);
     scene.add(rim);
+    // [맛보기] 신뢰 단계 q(0~1)에 맞춘 빛·안개·하늘. push 는 「걷히는 순간」 안개를 잠깐 더 밀어내는 정도(0~1)
+    const V3C = {
+      hemiSkyA: new THREE.Color(0x7f8fd6), hemiSkyB: new THREE.Color(0xffffff),
+      hemiGndA: new THREE.Color(0x1e2238), hemiGndB: new THREE.Color(0x6c7a5c),
+      sunA: new THREE.Color(0xffb27a), sunB: new THREE.Color(0xfff3df),
+      mistTint: new THREE.Color(0x9a90d8), tmp: new THREE.Color(),
+    };
+    const applyV3Look = (q, push) => {
+      hemi.intensity = 0.16 + 1.66 * q;
+      hemi.color.copy(V3C.hemiSkyA).lerp(V3C.hemiSkyB, q);
+      hemi.groundColor.copy(V3C.hemiGndA).lerp(V3C.hemiGndB, q);
+      sun.intensity = 2.6 * smooth(0.12, 1, q);
+      sun.color.copy(V3C.sunA).lerp(V3C.sunB, smooth(0.45, 1, q));
+      rim.intensity = 0.3 + 1.0 * q;
+      scene.fog.near = (4 + 35 * q) * (1 + 0.5 * push);
+      scene.fog.far = (19 + 101 * q) * (1 + 0.28 * push);
+      skyAt(q, skyNow);
+      scene.fog.color.copy(skyNow);
+      scene.background.copy(skyNow);
+    };
+    let pShown = trustNow(); // 화면에 보이는 단계 (실제 단계를 부드럽게 따라간다)
+    let liftFrom = pShown;
+    let liftT = -1; // 걷히는 물결 진행(0~1), -1 = 없음
+    let liftX = 0;
+    let liftZ = 0;
+    if (view3) applyV3Look(pShown, 0); // 첫 장면부터 그 단계의 밝기로 시작한다
 
     const ground = buildTerrain(scene);
     let sceneAlive = true;
@@ -1170,10 +1424,273 @@ export default function GameWorld({
         groundTexture = tex;
       },
     });
-    const fountainOrb = buildDecorations(scene);
+    const decor = buildDecorations(scene);
+    const fountainOrb = decor.orb;
 
-    const playerChar = createCharacterModel({ color: 0xffcf5a, hair: 0x25314d, player: true });
+    // 3인칭 전용: 가까이서 보면 어색한 「나무·집 통과」를 막고, 카메라와 캐릭터 사이를 가리는 것을 피한다
+    const solids = []; // 나무 줄기 { x, z, r }
+    const canopies = []; // 나무 { x, y, z, r(잎 반지름+여유), index, sc, gh, top, k(지금 크기 0~1), want }
+    const houseBoxes = []; // 집 { x, z, cos, sin, top, k(지금 또렷함 0~1), want, ref }
+    const HOUSE_HX = 1.3;
+    const HOUSE_HZ = 1.1;
+    const BODY_R = 0.32;
+    if (view3) {
+      const keep = [
+        ...treasureSeeds.map((it) => [it.x, it.z]),
+        ...easterEggs.map((it) => [it.x, it.z]),
+        ...lostItems.map((it) => [it.x, it.z]),
+      ];
+      decor.trees.forEach(([x, z, r], index) => {
+        const sc = 0.8 + r * 0.6;
+        const gh = groundHeight(x, z);
+        canopies.push({ x, y: gh + 1.72 * sc, z, r: 0.7 * sc + 0.25, index, sc, gh, top: gh + 2.42 * sc, k: 1, want: 1 });
+        // 주울 것이 바로 곁에 있는 나무는 막지 않는다 (못 줍는 일이 없게)
+        if (!keep.some(([kx, kz]) => Math.hypot(kx - x, kz - z) < 1.4)) solids.push({ x, z, r: 0.2 * sc + BODY_R });
+      });
+      HOUSES.forEach(([x, z], index) => {
+        const rot = Math.atan2(x, z);
+        houseBoxes.push({ x, z, cos: Math.cos(rot), sin: Math.sin(rot), top: groundHeight(x, z) + 2.9, k: 1, want: 1, ref: decor.houses[index] });
+      });
+    }
+    const solidOut = { x: 0, z: 0 };
+    // 가려는 자리가 줄기·집 안이면 가장 가까운 바깥으로 밀어낸다 → 벽을 따라 미끄러지듯 걷는다
+    const resolveSolids = (x, z) => {
+      let rx = x;
+      let rz = z;
+      for (let i = 0; i < solids.length; i += 1) {
+        const o = solids[i];
+        const dx = rx - o.x;
+        const dz = rz - o.z;
+        if (Math.abs(dx) > o.r || Math.abs(dz) > o.r) continue;
+        const d = Math.hypot(dx, dz);
+        if (d >= o.r) continue;
+        if (d < 0.001) rx = o.x + o.r;
+        else {
+          rx = o.x + (dx / d) * o.r;
+          rz = o.z + (dz / d) * o.r;
+        }
+      }
+      const hx = HOUSE_HX + BODY_R;
+      const hz = HOUSE_HZ + BODY_R;
+      for (let i = 0; i < houseBoxes.length; i += 1) {
+        const h = houseBoxes[i];
+        const dx = rx - h.x;
+        const dz = rz - h.z;
+        if (Math.abs(dx) > 2.4 || Math.abs(dz) > 2.4) continue;
+        const lx = dx * h.cos - dz * h.sin; // 집 기준 좌표
+        const lz = dx * h.sin + dz * h.cos;
+        const ox = hx - Math.abs(lx);
+        const oz = hz - Math.abs(lz);
+        if (ox <= 0 || oz <= 0) continue;
+        let nx = lx;
+        let nz = lz;
+        if (ox < oz) nx = (lx < 0 ? -1 : 1) * hx;
+        else nz = (lz < 0 ? -1 : 1) * hz;
+        rx = h.x + nx * h.cos + nz * h.sin;
+        rz = h.z - nx * h.sin + nz * h.cos;
+      }
+      solidOut.x = rx;
+      solidOut.z = rz;
+      return solidOut;
+    };
+    // 카메라와 캐릭터 사이를 가리는 나무는 땅으로 쏙 줄였다가 비켜나면 다시 자라고, 집은 비쳐 보이게 했다가 되돌린다.
+    // (카메라를 그 앞까지 당기면 줄기·벽이 화면을 막고 캐릭터가 화면을 꽉 채워 답답했다.
+    //  집은 지나갈 수 없는 곳이라 아주 감추지 않고 윤곽을 남긴다.)
+    const NEAR_CAM = 2.3; // 카메라에서 이만큼(+제 반지름) 안쪽에 선 것은 화면을 크게 덮는다
+    const hideM = new THREE.Matrix4();
+    const hideP = new THREE.Vector3();
+    const hideQ = new THREE.Quaternion();
+    const hideS = new THREE.Vector3();
+    // 선분(집 기준 좌표, 0~1)이 네모 안을 지나는 구간의 시작을 돌려준다. 안 지나면 -1.
+    const segBox = (lpx, lpz, ldx, ldz, hx, hz) => {
+      let t0 = 0;
+      let t1 = 1;
+      for (let axis = 0; axis < 2; axis += 1) {
+        const lp = axis ? lpz : lpx;
+        const ld = axis ? ldz : ldx;
+        const half = axis ? hz : hx;
+        if (Math.abs(ld) < 1e-6) {
+          if (Math.abs(lp) > half) return -1;
+          continue;
+        }
+        let a = (-half - lp) / ld;
+        let b = (half - lp) / ld;
+        if (a > b) [a, b] = [b, a];
+        if (a > t0) t0 = a;
+        if (b < t1) t1 = b;
+        if (t0 > t1) return -1;
+      }
+      return t1 > 0.045 ? t0 : -1; // 캐릭터 발치만 스치는 것은 가리는 게 아니다
+    };
+    const hideBlockers = (px, pz, cx, cy, cz) => {
+      const dx = cx - px;
+      const dz = cz - pz;
+      const len2 = dx * dx + dz * dz || 1;
+      for (let i = 0; i < houseBoxes.length; i += 1) {
+        const h = houseBoxes[i];
+        const ox = px - h.x;
+        const oz = pz - h.z;
+        let want = 1;
+        if (Math.abs(ox) < 12 && Math.abs(oz) < 12) {
+          const pad = h.want < 1 ? 0.45 : 0.25; // 한번 비친 집은 조금 더 비켜나야 되돌아온다
+          const t = segBox(
+            ox * h.cos - oz * h.sin,
+            ox * h.sin + oz * h.cos,
+            (dx * h.cos - dz * h.sin) * 1.12,
+            (dx * h.sin + dz * h.cos) * 1.12,
+            HOUSE_HX + pad,
+            HOUSE_HZ + pad
+          );
+          if (t >= 0 && 1.2 + (cy - 1.2) * t * 1.12 < h.top) want = 0;
+          else if (Math.hypot(cx - h.x, cz - h.z) < 1.7 + NEAR_CAM + (h.want < 1 ? 0.4 : 0)) want = 0; // 카메라 코앞의 집
+        }
+        h.want = want;
+        if (h.k === want) continue;
+        h.k += (want - h.k) * 0.25;
+        if (Math.abs(h.k - want) < 0.02) h.k = want;
+        const see = h.k < 1;
+        for (let m = 0; m < h.ref.mats.length; m += 1) {
+          const material = h.ref.mats[m];
+          if (material.transparent !== see) {
+            material.transparent = see;
+            material.depthWrite = !see;
+            material.needsUpdate = true;
+          }
+          material.opacity = 0.14 + 0.86 * h.k;
+        }
+      }
+      for (let i = 0; i < canopies.length; i += 1) {
+        const o = canopies[i];
+        const ox = o.x - px;
+        const oz = o.z - pz;
+        let want = 1;
+        if (Math.abs(ox) < 12 && Math.abs(oz) < 12) {
+          const u = (ox * dx + oz * dz) / len2; // 0 = 캐릭터, 1 = 카메라
+          if (u > 0.04) {
+            const uc = Math.min(u, 1.12); // 카메라 바로 뒤에 붙은 나무까지
+            const d = Math.hypot(px + dx * uc - o.x, pz + dz * uc - o.z);
+            const lineY = 1.2 + (cy - 1.2) * uc;
+            // 한번 줄인 나무는 조금 더 비켜나야 다시 자란다 (경계에서 깜빡이지 않게)
+            const slack = o.want < 1 ? 0.3 : 0;
+            if (d < o.r + slack && lineY < o.top + 0.3) want = 0;
+            // 카메라 코앞(옆으로 비껴 있어도)에 선 나무는 화면 한쪽을 통째로 덮으므로 함께 줄인다
+            else if (u < 1.12 && Math.hypot(cx - o.x, cz - o.z) < o.r + NEAR_CAM + slack) want = 0;
+          }
+        }
+        o.want = want;
+        if (o.k === want) continue;
+        o.k += (want - o.k) * 0.28;
+        if (Math.abs(o.k - want) < 0.02) o.k = want;
+        const sc = o.sc * Math.max(o.k, 0.0001);
+        const ref = decor.treeRefs[o.index];
+        hideM.compose(hideP.set(o.x, o.gh + 0.65 * sc, o.z), hideQ, hideS.set(sc, sc, sc));
+        ref.trunk[0].setMatrixAt(ref.trunk[1], hideM);
+        ref.trunk[0].instanceMatrix.needsUpdate = true;
+        hideM.compose(hideP.set(o.x, o.gh + 1.72 * sc, o.z), hideQ, hideS.set(sc, sc * 0.94, sc));
+        ref.leaf[0].setMatrixAt(ref.leaf[1], hideM);
+        ref.leaf[0].instanceMatrix.needsUpdate = true;
+      }
+      // 깨지 않은 빛장벽: 쏘아야 하는 것이라 감추지 않고 비쳐 보이게만 한다 (투명도는 빛장벽 움직임 쪽에서 see 를 읽어 정한다)
+      const fogList = fogsRef.current;
+      for (let i = 0; i < fogList.length; i += 1) {
+        const f = fogList[i];
+        const entry = fogRefs.current.get(f.id);
+        if (!entry) continue;
+        let want = 1;
+        const ox = f.x - px;
+        const oz = f.z - pz;
+        if (!f.cleared && Math.abs(ox) < 12 && Math.abs(oz) < 12) {
+          const u = (ox * dx + oz * dz) / len2;
+          if (u > 0.04) {
+            const uc = Math.min(u, 1.12);
+            const d = Math.hypot(px + dx * uc - f.x, pz + dz * uc - f.z);
+            const base = entry.baseScale || 1;
+            const slack = entry.seeWant < 1 ? 0.3 : 0;
+            if (d < 1.1 * base + slack && 1.2 + (cy - 1.2) * uc < 2.3 * base + 0.6) want = 0;
+            else if (u < 1.12 && Math.hypot(cx - f.x, cz - f.z) < 1.1 * base + NEAR_CAM + slack) want = 0; // 카메라 코앞
+          }
+        }
+        entry.seeWant = want;
+        const see = entry.see ?? 1;
+        entry.see = Math.abs(want - see) < 0.02 ? want : see + (want - see) * 0.25;
+      }
+      // 미션 친구: 사이에 끼었거나 카메라에 바짝 붙었으면 잠깐 감춘다 (캐릭터 곁·앞에 선 친구는 그대로 보인다)
+      questRefs.current.forEach((ref) => {
+        const qx = ref.pos[0];
+        const qz = ref.pos[1];
+        let hide = Math.hypot(qx - cx, qz - cz) < (ref.group.visible ? 2.6 : 2.9);
+        if (!hide && Math.abs(qx - px) < 12 && Math.abs(qz - pz) < 12) {
+          const u = ((qx - px) * dx + (qz - pz) * dz) / len2;
+          if (u > 0.08 && u < 1.1) hide = Math.hypot(px + dx * u - qx, pz + dz * u - qz) < (ref.group.visible ? 0.75 : 1);
+        }
+        ref.group.visible = !hide;
+      });
+    };
+
+    const playerChar = createCharacterModel({ color: 0xffcf5a, hair: 0x25314d, player: true, rich: view3 });
     scene.add(playerChar.group);
+    let trustLight = null;
+    let lantern = null;
+    let trustGlow = null;
+    let mistTex = null;
+    let glowTex = null;
+    let ringTex = null;
+    if (view3) {
+      mistTex = makeMistTexture();
+      glowTex = makeGlowTexture(false);
+      ringTex = makeGlowTexture(true);
+      trustLight = new THREE.PointLight(0xffd9a0, 0, 12, 1.4);
+      trustLight.position.set(0.5, 2.85, 0.85); // 등불 쪽(오른쪽 어깨 위·조금 뒤) — 카메라가 보는 등도 밝힌다
+      playerChar.group.add(trustLight);
+      lantern = createTrustLantern(glowTex);
+      lantern.group.position.set(0.25, 0.86, 0.36);
+      lantern.group.rotation.z = -0.1;
+      playerChar.group.add(lantern.group);
+      trustGlow = new THREE.Mesh(
+        new THREE.PlaneGeometry(2, 2),
+        new THREE.MeshBasicMaterial({ color: 0xffe2a8, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+      );
+      trustGlow.material.map = glowTex;
+      trustGlow.rotation.x = -Math.PI / 2;
+      trustGlow.position.y = 0.06;
+      scene.add(trustGlow);
+    }
+    // [맛보기] 어두운 안개를 「눈에 보이는 것」으로: 빛의 가장자리에 떠다니는 안개 뭉치,
+    // 신뢰가 오르는 순간 퍼지는 빛 물결, 안개 너머로 떠오르는 해, 도운 곳에 켜지는 등불
+    const mist = [];
+    let liftRing = null;
+    let sunGlow = null;
+    if (view3) {
+      const mistRand = mulberry32(909);
+      const MIST_N = lowPower || touchDevice ? 9 : 16;
+      for (let i = 0; i < MIST_N; i += 1) {
+        const sprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: mistTex, color: 0x4a4580, transparent: true, opacity: 0, depthWrite: false, fog: false })
+        );
+        scene.add(sprite);
+        mist.push({
+          sprite,
+          a: (i / MIST_N) * Math.PI * 2 + mistRand() * 0.5,
+          rk: 0.78 + mistRand() * 0.5,
+          h: 1.9 + mistRand() * 2.4,
+          s: 5.5 + mistRand() * 3.5,
+          w: (0.02 + mistRand() * 0.04) * (mistRand() < 0.5 ? -1 : 1),
+          ph: mistRand() * 6.28,
+          op: 0.34 + mistRand() * 0.26,
+        });
+      }
+      liftRing = new THREE.Mesh(
+        new THREE.PlaneGeometry(2, 2),
+        new THREE.MeshBasicMaterial({ map: ringTex, color: 0xffe9bd, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+      );
+      liftRing.rotation.x = -Math.PI / 2;
+      liftRing.visible = false;
+      scene.add(liftRing);
+      sunGlow = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: glowTex, color: 0xffd3a0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+      );
+      scene.add(sunGlow);
+    }
 
     questRefs.current.clear();
     quests.forEach((quest, questIndex) => {
@@ -1181,7 +1698,7 @@ export default function GameWorld({
       group.position.set(quest.pos[0], 0.22, quest.pos[1]);
       const base = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.82, 0.28, 24), mat(quest.colorNum, { roughness: 0.62 }));
       base.castShadow = true;
-      const character = createCharacterModel({ color: quest.colorNum, hair: quest.hairNum });
+      const character = createCharacterModel({ color: quest.colorNum, hair: quest.hairNum, rich: view3 });
       character.group.visible = false;
 
       const gem = new THREE.Mesh(
@@ -1200,8 +1717,19 @@ export default function GameWorld({
 
       const cocoon = createMistCocoon();
       group.add(base, ring, character.group, gem, cocoon.group);
+      // [맛보기] 도운 곳에는 따뜻한 등불이 켜져 어두운 안개 너머에서도 보인다
+      let beacon = null;
+      if (view3) {
+        beacon = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: glowTex, color: 0xffb45c, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+        );
+        beacon.scale.set(8, 8, 1);
+        beacon.position.y = 2.3;
+        beacon.visible = false;
+        group.add(beacon);
+      }
       scene.add(group);
-      questRefs.current.set(quest.id, { group, gem, ring, character, cocoon, pos: quest.pos, questIndex, reveal: 0, bloom: 0 });
+      questRefs.current.set(quest.id, { group, gem, ring, character, cocoon, beacon, beaconK: 0, pos: quest.pos, questIndex, reveal: 0, bloom: 0 });
     });
 
     // 미션을 해결하면 거점 둘레에 피어나는 꽃 (거점당 12송이, 전체 인스턴싱)
@@ -1326,7 +1854,30 @@ export default function GameWorld({
     });
 
     sceneRef.current = { scene, camera, renderer };
-    if (import.meta.env.DEV) globalThis.__cbRenderer = renderer;
+    if (import.meta.env.DEV) {
+      globalThis.__cbRenderer = renderer;
+      globalThis.__cbCam = {
+        camera,
+        get yaw() { return camYaw; },
+        set yaw(v) { camYaw = v; },
+        get lift() { return camLift; },
+        set lift(v) { camLift = v; },
+        frame: V3,
+        solids,
+        canopies,
+        get houseBoxes() { return houseBoxes.map(({ x, z, cos, sin, k }) => ({ x, z, cos, sin, k })); },
+        fogs: () => fogsRef.current.map((f) => ({ x: f.x, z: f.z, cleared: !!f.cleared, see: fogRefs.current.get(f.id)?.see ?? 1 })),
+        npcs: () => {
+          const out = [];
+          questRefs.current.forEach((ref) => out.push({ x: ref.pos[0], z: ref.pos[1], shown: ref.group.visible }));
+          return out;
+        },
+        resolve: (x, z) => {
+          const o = resolveSolids(x, z);
+          return [o.x, o.z];
+        },
+      };
+    }
 
     // 가려진 동안(첫 화면·대화창·엔딩)에는 그리기를 멈춘다. 그때도 한 장은 다시 그려야 하는
     // 경우(화면 회전·크기 변경은 캔버스를 비운다)에 이 값을 켠다.
@@ -1336,10 +1887,16 @@ export default function GameWorld({
       if (!mount.clientWidth || !mount.clientHeight) return;
       forceFrame = true;
       const nextAspect = mount.clientWidth / mount.clientHeight;
-      camera.left = (-cameraSize * nextAspect) / 2;
-      camera.right = (cameraSize * nextAspect) / 2;
-      camera.top = cameraSize / 2;
-      camera.bottom = -cameraSize / 2;
+      if (view3) {
+        frameV3(mount.clientWidth, mount.clientHeight);
+        camera.aspect = nextAspect;
+        camera.fov = V3.fov; // 세로 화면은 조금 넓게 본다 (frameV3)
+      } else {
+        camera.left = (-cameraSize * nextAspect) / 2;
+        camera.right = (cameraSize * nextAspect) / 2;
+        camera.top = cameraSize / 2;
+        camera.bottom = -cameraSize / 2;
+      }
       camera.updateProjectionMatrix();
       // updateStyle=true(기본): 회전·리사이즈 시 캔버스의 인라인 크기까지 갱신해야
       // 캔버스가 항상 컨테이너를 꽉 채운다. (false면 회전 후 이전 방향 크기가 남아
@@ -1375,6 +1932,14 @@ export default function GameWorld({
     const bloomQ = new THREE.Quaternion();
     const bloomS = new THREE.Vector3();
     const bloomP = new THREE.Vector3();
+
+    const chunkMeshes = [];
+    let cullTick = 7;
+    if (view3) {
+      scene.traverse((o) => {
+        if (o.isInstancedMesh && o.userData.chunk && o.boundingSphere) chunkMeshes.push(o);
+      });
+    }
 
     const animate = () => {
       raf = requestAnimationFrame(animate);
@@ -1417,12 +1982,25 @@ export default function GameWorld({
           const nx = ix / Math.max(len, 1);
           const ny = iy / Math.max(len, 1);
           // 화면 기준 입력을 아이소메트릭 월드 축으로 변환 (화면 위 = 월드 -x,-z)
-          const wx = (nx + ny) / Math.SQRT2;
-          const wz = (ny - nx) / Math.SQRT2;
+          let wx = (nx + ny) / Math.SQRT2;
+          let wz = (ny - nx) / Math.SQRT2;
+          if (view3) {
+            // 3인칭: 위 = 카메라가 보는 쪽으로 달리기, 좌우 = 그쪽으로 달리며 시점도 따라 돈다
+            camYaw -= nx * V3.turn * dt;
+            const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+            const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
+            wx = fx * -ny + rx * nx;
+            wz = fz * -ny + rz * nx;
+          }
           // 반짝 부스트 중이면 1.5배 속도
           const speed = MOVE_SPEED * (boostUntilRef?.current > Date.now() ? 1.5 : 1);
-          const tx = clamp(player.x + wx * speed * dt, -HALF + 1, HALF - 1);
-          const tz = clamp(player.z + wz * speed * dt, -HALF + 1, HALF - 1);
+          let tx = clamp(player.x + wx * speed * dt, -HALF + 1, HALF - 1);
+          let tz = clamp(player.z + wz * speed * dt, -HALF + 1, HALF - 1);
+          if (view3) {
+            const out = resolveSolids(tx, tz);
+            tx = out.x;
+            tz = out.z;
+          }
           const blocked = fogsRef.current.some(
             (fog) => !fog.cleared && Math.hypot(fog.x - tx, fog.z - tz) < 1.65
           );
@@ -1480,11 +2058,34 @@ export default function GameWorld({
       }
       applyWalkPose(playerChar.parts, t, player.moving);
 
-      camTarget.set(player.x + 7.8, 8.4, player.z + 7.8);
-      camera.position.lerp(camTarget, 0.16);
-      camera.lookAt(camera.position.x - 7.8, 0.9, camera.position.z - 7.8);
+      if (view3) {
+        player.camYaw = camYaw; // 빛구슬을 「보는 쪽」으로 쏠 때 쓴다
+        const sy = Math.sin(camYaw);
+        const cyw = Math.cos(camYaw);
+        const camH = V3.height + camLift * 1.7;
+        const fullX = player.x + sy * V3.dist;
+        const fullZ = player.z + cyw * V3.dist;
+        // 카메라는 늘 같은 거리·높이에 선다 — 가리는 것은 카메라를 당기지 않고 잠깐 줄이거나 비쳐 보이게 한다(hideBlockers).
+        // 그래서 캐릭터가 화면에서 차지하는 자리가 늘 같고, 안내·단추와 겹치지 않는다.
+        camTarget.set(fullX, camH, fullZ);
+        camera.position.lerp(camTarget, 0.16);
+        // 몸 한가운데가 늘 화면의 같은 자리에 오도록 기울기를 맞춘다 (위아래로 끌어도)
+        const tilt = Math.atan2(camH - 1, V3.dist) - V3.mid;
+        camera.lookAt(player.x - sy * 1.6, camH - (V3.dist + 1.6) * Math.tan(tilt), player.z - cyw * 1.6);
+        hideBlockers(player.x, player.z, camera.position.x, camera.position.y, camera.position.z);
+        if (lantern) {
+          const sw = player.moving ? Math.sin(t * 11) * 0.16 : Math.sin(t * 1.9) * 0.05;
+          lantern.pivot.rotation.z += (sw - lantern.pivot.rotation.z) * 0.2;
+          lantern.pivot.rotation.x += ((player.moving ? -0.24 : 0) - lantern.pivot.rotation.x) * 0.1;
+        }
+      } else {
+        camTarget.set(player.x + 7.8, 8.4, player.z + 7.8);
+        camera.position.lerp(camTarget, 0.16);
+        camera.lookAt(camera.position.x - 7.8, 0.9, camera.position.z - 7.8);
+      }
 
-      sun.position.set(player.x + 8, 14, player.z + 9);
+      // [맛보기] 3인칭에서는 해가 낮게 떠서 차츰 올라온다 (새벽의 긴 그림자)
+      sun.position.set(player.x + 8, view3 ? 3.2 + 10.8 * pShown : 14, player.z + 9);
       sun.target.position.set(player.x, 0, player.z);
 
       clouds.position.x = player.x * 0.7 + Math.sin(t * 0.08) * 0.8;
@@ -1533,14 +2134,87 @@ export default function GameWorld({
       });
 
       // 진행도에 따라 전역 안개가 서서히 걷힌다
-      const progressNow = clamp(progressRef.current || 0, 0, 1);
-      const targetNear = 24 + 36 * progressNow;
-      const targetFar = 60 + 110 * progressNow;
-      scene.fog.near += (targetNear - scene.fog.near) * 0.02;
-      scene.fog.far += (targetFar - scene.fog.far) * 0.02;
-      skyNow.copy(skyFrom).lerp(skyTo, progressNow);
-      scene.fog.color.lerp(skyNow, 0.02);
-      scene.background.lerp(skyNow, 0.02);
+      if (demoLift && running) {
+        // 시연: 2초 뒤부터 3초마다 신뢰가 한 칸(0.2)씩 오른다(2·5·8·11·14초). 다 걷히면 7초 머물다 처음으로
+        demoClock += dt;
+        trustOverride = Math.min(1, Math.floor((demoClock + 1) / 3) * 0.2);
+        if (demoClock > 21) demoClock = 0;
+      }
+      const progressNow = trustNow();
+      if (view3) {
+        // 신뢰의 빛: 처음엔 캐릭터 둘레만 밝고, 신뢰가 쌓일수록 빛이 넓어지며 어두운 안개가 걷힌다
+        const p = progressNow;
+        // 신뢰가 오른 순간 → 빛 물결이 발밑에서 퍼지고 안개가 한 번에 밀려난다
+        if (p > liftFrom + 0.004) {
+          liftT = 0;
+          liftX = player.x;
+          liftZ = player.z;
+        }
+        liftFrom = p;
+        let push = 0;
+        if (liftT >= 0) {
+          liftT += dt / 2.6;
+          if (liftT >= 1) {
+            liftT = -1;
+            liftRing.visible = false;
+          } else {
+            push = Math.sin(Math.PI * liftT);
+            const k = 1 - Math.pow(1 - liftT, 3);
+            liftRing.visible = true;
+            liftRing.position.set(liftX, tileTopAt(liftX, liftZ) + 0.14, liftZ);
+            liftRing.scale.setScalar(2 + k * (19 + 101 * p) * 0.95);
+            liftRing.material.opacity = 0.95 * Math.pow(1 - liftT, 1.3);
+          }
+        }
+        pShown += (p - pShown) * (liftT >= 0 ? 0.06 : 0.02);
+        const q = pShown;
+        applyV3Look(q, push);
+        trustLight.intensity = (8 + 7 * q) * (1 - 0.85 * q * q) * (1 + 1.1 * push);
+        trustLight.distance = 13 + 22 * q;
+        const flick = 0.92 + Math.sin(t * 7.3) * 0.04 + Math.sin(t * 12.1) * 0.03;
+        lantern.glow.scale.setScalar((2.3 + 0.8 * q + 1.3 * push) * flick);
+        lantern.glow.material.opacity = (0.98 - 0.3 * q) * flick;
+        // 안개 너머(완전히 안개 색이 되는 거리 밖)의 땅·나무 묶음은 그리지 않는다 — 보이는 것은 그대로, 일만 줄어든다
+        cullTick = (cullTick + 1) % 8;
+        if (cullTick === 0) {
+          const lim = scene.fog.far + 3;
+          for (let i = 0; i < chunkMeshes.length; i += 1) {
+            const m = chunkMeshes[i];
+            const bs = m.boundingSphere;
+            m.visible = Math.hypot(bs.center.x - camera.position.x, bs.center.z - camera.position.z) - bs.radius < lim;
+          }
+        }
+        const pulse = 1 + Math.sin(t * 2.4) * 0.04;
+        trustGlow.position.set(player.x, tileTopAt(player.x, player.z) + 0.05, player.z);
+        trustGlow.scale.setScalar((4.2 + 6.5 * q) * pulse);
+        trustGlow.material.opacity = 0.2 * (1 - 0.7 * q);
+        // 안개 뭉치: 빛이 닿는 가장자리에 떠 있다가, 빛이 넓어지면 멀리 밀려나며 옅어진다
+        const edge = scene.fog.near + 0.55 * (scene.fog.far - scene.fog.near);
+        const mistFade = 1 - smooth(0.5, 0.92, q);
+        V3C.tmp.copy(skyNow).lerp(V3C.mistTint, 0.22);
+        mist.forEach((m) => {
+          const a = m.a + t * m.w;
+          const r = edge * m.rk;
+          const size = m.s * (0.75 + r / 30);
+          m.sprite.visible = mistFade > 0.01;
+          m.sprite.position.set(player.x + Math.cos(a) * r, m.h + Math.sin(t * 0.5 + m.ph) * 0.35, player.z + Math.sin(a) * r);
+          m.sprite.scale.set(size * 1.7, size, 1);
+          m.sprite.material.opacity = m.op * mistFade * (0.8 + 0.2 * Math.sin(t * 0.7 + m.ph));
+          m.sprite.material.color.copy(V3C.tmp);
+        });
+        // 해: 안개가 걷히기 시작할 때 낮은 곳에서 번지듯 떠오른다 (해가 비추는 쪽과 같은 방향)
+        sunGlow.position.set(camera.position.x + 0.664 * 150, -6 + 52 * q, camera.position.z + 0.747 * 150);
+        sunGlow.scale.setScalar(70 + 30 * q);
+        sunGlow.material.opacity = 0.9 * smooth(0.22, 0.5, q) * (1 - 0.45 * smooth(0.8, 1, q));
+      } else {
+        const targetNear = 24 + 36 * progressNow;
+        const targetFar = 60 + 110 * progressNow;
+        scene.fog.near += (targetNear - scene.fog.near) * 0.02;
+        scene.fog.far += (targetFar - scene.fog.far) * 0.02;
+        skyNow.copy(skyFrom).lerp(skyTo, progressNow);
+        scene.fog.color.lerp(skyNow, 0.02);
+        scene.background.lerp(skyNow, 0.02);
+      }
 
       // NPC: 발견 전에는 안개 고치 속에 숨어 있고, 발견 순간 안개가 흩어지며 등장
       questRefs.current.forEach((entry, id) => {
@@ -1593,6 +2267,12 @@ export default function GameWorld({
 
         // 해결된 거점 둘레에 꽃이 피어난다 (마을이 살아나는 연출)
         const isSolved = !!solvedRef.current?.[id];
+        if (entry.beacon) {
+          const on = isSolved || entry.questIndex < litParam ? 1 : 0;
+          entry.beaconK += (on - entry.beaconK) * 0.04;
+          entry.beacon.visible = entry.beaconK > 0.01;
+          entry.beacon.material.opacity = entry.beaconK * (0.85 - 0.55 * pShown) * (0.9 + 0.1 * Math.sin(t * 3 + entry.questIndex));
+        }
         if (isSolved && entry.bloom < 1) {
           entry.bloom = Math.min(1, entry.bloom + dt * 1.1);
           const bk = easeOutBack(entry.bloom);
@@ -1637,7 +2317,10 @@ export default function GameWorld({
           }
           if (entry.flash > 0) entry.flash = Math.max(0, entry.flash - dt * 4);
           mats[0].emissiveIntensity = 0.26 + entry.flash * 1.6;
-          mats[0].opacity = 0.86;
+          // 뒤에서 보기에서 카메라와 캐릭터 사이에 끼면 비쳐 보인다 (see: 1 = 평소, 0 = 비침)
+          const seeK = 0.2 + 0.8 * (entry.see ?? 1);
+          mats[0].opacity = 0.86 * seeK;
+          mats[1].opacity = 0.62 * seeK;
           // 맞을수록 작아지고(균열) 흔들림
           const dmgRatio = (fog.hp || 1) > 0 ? dmg / (fog.hp || 1) : 0;
           const shrink = 1 - dmgRatio * 0.26;
@@ -1715,7 +2398,7 @@ export default function GameWorld({
 
       if (now - lastSync > SYNC_INTERVAL) {
         lastSync = now;
-        onSyncRef.current?.({ x: player.x, z: player.z, dir: player.dir });
+        onSyncRef.current?.({ x: player.x, z: player.z, dir: player.dir, cam: view3 ? camYaw : Math.PI / 4 });
       }
 
       if (shadowEvery > 1) {
@@ -1726,12 +2409,68 @@ export default function GameWorld({
     };
     animate();
 
+    // 미리 보기(개발 화면에서만): L = 신뢰 한 칸 올리기, K = 내리기 (걷히는 순간을 눌러서 보기)
+    const onTrustKey = (event) => {
+      const tag = event.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      const key = (event.key || "").toLowerCase();
+      if (key !== "l" && key !== "k") return;
+      trustOverride = clamp(trustNow() + (key === "l" ? 0.125 : -0.125), 0, 1);
+    };
+    const previewKeys = view3 && (import.meta.env.DEV || params.has("trust") || demoLift);
+    if (previewKeys) window.addEventListener("keydown", onTrustKey);
+
+    // 3인칭: 화면을 끌어서 둘러본다 (좌우 = 돌아보기, 위아래 = 올려다보기·내려다보기)
+    const canvasEl = renderer.domElement;
+    let dragId = null;
+    let dragX = 0;
+    let dragY = 0;
+    const onDragStart = (event) => {
+      if (dragId != null || !runningRef.current) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      dragId = event.pointerId;
+      dragX = event.clientX;
+      dragY = event.clientY;
+      canvasEl.setPointerCapture?.(event.pointerId);
+      canvasEl.style.cursor = "grabbing";
+    };
+    const onDragMove = (event) => {
+      if (event.pointerId !== dragId) return;
+      const dx = event.clientX - dragX;
+      const dy = event.clientY - dragY;
+      dragX = event.clientX;
+      dragY = event.clientY;
+      camYaw -= dx * 0.0055;
+      camLift = clamp(camLift + dy * 0.004, -0.6, 1);
+    };
+    const onDragEnd = (event) => {
+      if (event.pointerId !== dragId) return;
+      dragId = null;
+      canvasEl.style.cursor = "grab";
+    };
+    if (view3) {
+      canvasEl.style.touchAction = "none";
+      canvasEl.style.cursor = "grab";
+      canvasEl.addEventListener("pointerdown", onDragStart);
+      canvasEl.addEventListener("pointermove", onDragMove);
+      canvasEl.addEventListener("pointerup", onDragEnd);
+      canvasEl.addEventListener("pointercancel", onDragEnd);
+    }
+
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("keydown", onTrustKey);
+      canvasEl.removeEventListener("pointerdown", onDragStart);
+      canvasEl.removeEventListener("pointermove", onDragMove);
+      canvasEl.removeEventListener("pointerup", onDragEnd);
+      canvasEl.removeEventListener("pointercancel", onDragEnd);
       sceneAlive = false;
       groundTexture?.dispose();
+      mistTex?.dispose();
+      glowTex?.dispose();
+      ringTex?.dispose();
       disposeScene(scene, renderer);
       if (renderer.domElement.parentNode === mount) mount.removeChild(renderer.domElement);
       sceneRef.current = null;
@@ -1762,6 +2501,7 @@ export default function GameWorld({
         const character = createCharacterModel({
           color: parseInt(String(peer.color).replace("#", ""), 16) || 0x38bdf8,
           hair: peer.hair || 0x26314d,
+          rich: view === "third",
         });
         character.group.position.set(peer.player.x, 0, peer.player.z);
         world.scene.add(character.group);

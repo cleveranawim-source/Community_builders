@@ -292,7 +292,51 @@ function ReflectPanel({ reflect, setReflect, room, onToast }) {
   );
 }
 
-function IntroScreen({ onStart, onContinue, savedGame }) {
+// 보는 방법: "top" = 위에서 보기(지금까지의 화면) · "third" = 뒤에서 보기(3인칭)
+// 주소의 ?view=3(또는 ?view=top)이 먼저, 없으면 이 기기에서 고른 것, 그것도 없으면 기본값.
+// 고른 것은 이 기기에만 남긴다(서버에 보내지 않는다).
+// 기본값은 뒤에서 보기 — 처음 여는 사람에게 캐릭터가 크게 보이는 화면을 먼저 보여 준다.
+const DEFAULT_VIEW = "third";
+function initialView() {
+  try {
+    const q = new URLSearchParams(window.location.search).get("view");
+    if (q === "3" || q === "third") return "third";
+    if (q === "top") return "top";
+    const saved = window.localStorage.getItem("cb_view");
+    if (saved === "third" || saved === "top") return saved;
+  } catch (error) {
+    // 저장소를 못 쓰는 기기: 기본값으로
+  }
+  return DEFAULT_VIEW;
+}
+
+function ViewPicker({ value, onChange }) {
+  const options = [
+    ["top", "위에서 보기"],
+    ["third", "뒤에서 보기"],
+  ];
+  return (
+    <div className="view-picker" role="radiogroup" aria-label="보는 방법">
+      <span>보는 방법</span>
+      <div className="view-seg">
+        {options.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="radio"
+            aria-checked={value === key}
+            className={value === key ? "on" : ""}
+            onClick={() => onChange(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function IntroScreen({ onStart, onContinue, savedGame, view, onView }) {
   const [name, setName] = useState("");
   const [room, setRoom] = useState("");
   const [moodPre, setMoodPre] = useState(0);
@@ -362,12 +406,20 @@ function IntroScreen({ onStart, onContinue, savedGame }) {
         <button className="intro-start" onClick={start}>
           <Sparkles size={18} /> {savedGame ? "새로 시작" : "모험 시작"}
         </button>
+        {/* 시작 단추가 작은 휴대폰에서도 스크롤 없이 보이도록 「보는 방법」은 그 아래에 둔다 */}
+        <ViewPicker value={view} onChange={onView} />
         <button className="intro-teaser" onClick={() => setShowTeaser(true)}>
           ▶ 티저 영상 보기 <em>30초</em>
         </button>
         <p className="intro-help">
           PC: 화살표·WASD 이동 / 스페이스 빛구슬 / E 대화
           <br />모바일: 왼손 조이스틱 이동 · 오른손 빛구슬(꾹 누르면 연사)
+          {view === "third" && (
+            <>
+              <br />
+              <em>뒤에서 보기: 화면을 끌면 둘러볼 수 있어요</em>
+            </>
+          )}
         </p>
         <a className="teacher-link" href="#teacher">교사용 화면 열기 →</a>
       </div>
@@ -1118,6 +1170,17 @@ function Game() {
   }
 
   const [playerHud, setPlayerHud] = useState({ x: 0, z: 0, dir: 0 });
+  const [viewMode, setViewMode] = useState(initialView);
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
+  const changeView = useCallback((next) => {
+    setViewMode(next);
+    try {
+      window.localStorage.setItem("cb_view", next);
+    } catch (error) {
+      // 저장 못 해도 이번 판에는 그대로 적용된다
+    }
+  }, []);
   const [nearQuest, setNearQuest] = useState(null);
   const [activeQuest, setActiveQuest] = useState(null);
   // 읽기 게이트: 미션을 열면 잠깐 선택지를 잠가(문제 안 읽고 대충 고르는 것 방지)
@@ -1394,7 +1457,8 @@ function Game() {
     setPlayerHud((prev) => (
       Math.abs(prev.x - snapshot.x) < 0.01 &&
       Math.abs(prev.z - snapshot.z) < 0.01 &&
-      Math.abs(prev.dir - snapshot.dir) < 0.01
+      Math.abs(prev.dir - snapshot.dir) < 0.01 &&
+      Math.abs((prev.cam ?? 0) - (snapshot.cam ?? 0)) < 0.01
         ? prev
         : snapshot
     ));
@@ -1527,6 +1591,8 @@ function Game() {
 
   const shoot = useCallback(() => {
     const player = playerRef.current;
+    // 뒤에서 보기: 서서 둘러보다 쏘면 캐릭터가 화면이 보는 쪽으로 돌아서서 쏜다 (달리는 중에는 달리는 쪽)
+    if (viewModeRef.current === "third" && !player.moving && Number.isFinite(player.camYaw)) player.dir = player.camYaw;
     // 정면 벡터 = (-sin dir, -cos dir)
     const dx = -Math.sin(player.dir);
     const dz = -Math.cos(player.dir);
@@ -2055,7 +2121,12 @@ function Game() {
     if (!best || bestDistance < NPC_RADIUS) return null;
     const dx = best.pos[0] - playerHud.x;
     const dz = best.pos[1] - playerHud.z;
-    const angle = Math.atan2((dx + dz) / Math.SQRT2, (dx - dz) / Math.SQRT2);
+    // 화면 기준 방향: cam = 카메라가 캐릭터를 바라보는 각(위에서 보기는 늘 π/4, 뒤에서 보기는 돌아본 만큼)
+    const cam = playerHud.cam ?? Math.PI / 4;
+    const right = dx * Math.cos(cam) - dz * Math.sin(cam);
+    const down = dx * Math.sin(cam) + dz * Math.cos(cam);
+    // 화살 그림(Navigation)은 본디 오른쪽 위(−45°)를 가리키므로 45°를 더해야 목표 쪽을 본다
+    const angle = Math.atan2(down, right) + Math.PI / 4;
     return { quest: best, distance: Math.round(bestDistance), angle };
   }, [playerHud, solved]);
 
@@ -2135,8 +2206,10 @@ function Game() {
   };
 
   return (
-    <main className="game-shell">
+    <main className={viewMode === "third" ? "game-shell view-third" : "game-shell"}>
       <GameWorld
+        key={viewMode}
+        view={viewMode}
         playerRef={playerRef}
         inputRef={inputRef}
         fogsRef={fogsRef}
@@ -2254,7 +2327,7 @@ function Game() {
         {/* 세로 폰 전용: 화면 중앙을 가리지 않도록 길안내를 패널 속 칩으로 (CSS로 표시 전환) */}
         {started && guide && (
           <div className="guide-chip">
-            <Navigation size={12} style={{ transform: `rotate(${guide.angle - Math.PI / 4}rad)` }} />
+            <Navigation size={12} style={{ transform: `rotate(${guide.angle}rad)` }} />
             <span>{guide.quest.title} <em>{guide.distance}m</em></span>
           </div>
         )}
@@ -2286,6 +2359,16 @@ function Game() {
               title={fog.label}
             />
           ))}
+          {viewMode === "third" && playerHud.cam != null && (
+            <i
+              className="mini-head"
+              style={{
+                left: `${50 + (playerHud.x / HALF) * 42}%`,
+                top: `${50 + (playerHud.z / HALF) * 42}%`,
+                transform: `translate(-50%, -50%) rotate(${-playerHud.cam}rad)`,
+              }}
+            />
+          )}
           <b style={{ left: `${50 + (playerHud.x / HALF) * 42}%`, top: `${50 + (playerHud.z / HALF) * 42}%` }} />
         </div>
         <div className="stats">
@@ -2312,7 +2395,7 @@ function Game() {
 
       {started && guide && (
         <div className="guide-arrow">
-          <Navigation size={16} style={{ transform: `rotate(${guide.angle - Math.PI / 4}rad)` }} />
+          <Navigation size={16} style={{ transform: `rotate(${guide.angle}rad)` }} />
           <span>
             {guide.quest.title} <em>{guide.distance}m</em>
           </span>
@@ -2581,6 +2664,9 @@ function Game() {
               </label>
             </div>
 
+            <ViewPicker value={viewMode} onChange={changeView} />
+            {viewMode === "third" && <p className="view-hint">화면을 끌면 둘러볼 수 있어요.</p>}
+
             <div className="confirm-menu">
               <button className="primary" onClick={() => setConfirmReset(false)}>계속하기</button>
               <button className="ghost" onClick={goHome}>홈으로 나가기</button>
@@ -2709,7 +2795,7 @@ function Game() {
         </section>
       )}
 
-      {!started && <IntroScreen onStart={startGame} onContinue={continueGame} savedGame={savedGame} />}
+      {!started && <IntroScreen onStart={startGame} onContinue={continueGame} savedGame={savedGame} view={viewMode} onView={changeView} />}
     </main>
   );
 }
