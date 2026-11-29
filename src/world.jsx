@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { quests, fogSeeds, easterEggs, lostItems, HALF } from "./data/index.js";
 import { clamp } from "./lib/utils.js";
+import { createRichCharacter, poseRichCharacter, buildRichFountain } from "./rich.js";
 
 const MOVE_SPEED = 9.2;
 const SYNC_INTERVAL = 140;
@@ -187,29 +188,26 @@ function easeOutBack(x) {
 
 // 청키(복셀풍) 캐릭터: 얼굴·앞머리·발끝은 앞(-z), 뒷머리·백팩은 뒤(+z)로
 // 앞뒤가 한눈에 구분되고, 팔다리는 어깨/골반 피벗으로 걷기 애니메이션이 가능하다.
-// rich(3인칭에서만 켠다): 뒤에서 가까이 봐도 사람으로 읽히게 뒷머리·귀·모자 끈·배낭을 다듬고,
-// 어두운 안개 속에서 머리·옷이 까맣게 뭉개지지 않도록 제 색을 조금 띄운다.
+// 주소에 ?rich=0 을 붙이면 뒤에서 보기에서도 예전(네모) 모습으로 본다 — 비교·느린 기기용
+const RICH_OFF = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("rich") === "0";
+
+// rich(뒤에서 보기에서만 켠다): 가까이서 봐도 사람으로 읽히는 둥근 모델을 쓴다 → rich.js
 // (위에서 보는 화면은 rich 를 켜지 않아 예전 모습 그대로다)
-function createCharacterModel({ color, hair = 0x26314d, player = false, rich = false }) {
+function createCharacterModel({ color, hair = 0x26314d, player = false, rich = false, seed = 0, ground }) {
+  if (rich) return createRichCharacter({ color, hair, player, seed, ground });
   const group = new THREE.Group();
-  const lift = (c, k) => (rich ? { emissive: new THREE.Color(c), emissiveIntensity: k } : {});
-  const box = (w, h, d, x, y, z) => {
-    const g = new THREE.BoxGeometry(w, h, d);
-    g.translate(x, y, z);
-    return g;
-  };
-  const skinMat = mat(0xffd9bd, { roughness: 0.72, ...lift(0xb9794f, 0.22) });
-  const outfitMat = mat(color, { roughness: 0.6, ...lift(color, 0.16) });
-  const pantsMat = mat(0x2b3a55, { roughness: 0.75, ...lift(0x2b3a55, 0.5) });
-  const hairMat = mat(hair, { roughness: 0.85, ...lift(hair, 0.7) });
-  const shoeMat = mat(0x212c3f, { roughness: 0.55, ...lift(0x212c3f, 0.5) });
+  const skinMat = mat(0xffd9bd, { roughness: 0.72 });
+  const outfitMat = mat(color, { roughness: 0.6 });
+  const pantsMat = mat(0x2b3a55, { roughness: 0.75 });
+  const hairMat = mat(hair, { roughness: 0.85 });
+  const shoeMat = mat(0x212c3f, { roughness: 0.55 });
   const scleraMat = mat(0xffffff, { roughness: 0.3 });
   const pupilMat = mat(0x141d2e, { roughness: 0.3 });
   const browMat = mat(0x2a2016, { roughness: 0.6 });
   const smileMat = mat(0xc65b66, { roughness: 0.5 });
   const blushMat = new THREE.MeshBasicMaterial({ color: 0xff9d9d, transparent: true, opacity: 0.5 });
-  const capMat = mat(0xf59e0b, { roughness: 0.55, ...lift(0xf59e0b, 0.16) });
-  const packMat = mat(0xef4444, { roughness: 0.6, ...lift(0xef4444, 0.16) });
+  const capMat = mat(0xf59e0b, { roughness: 0.55 });
+  const packMat = mat(0xef4444, { roughness: 0.6 });
 
   let ring = null;
   const shadow = new THREE.Mesh(
@@ -264,35 +262,14 @@ function createCharacterModel({ color, hair = 0x26314d, player = false, rich = f
   const head = new THREE.Group();
   head.position.y = 1.02;
 
-  // rich: 귀를 얼굴 덩어리에 합친다 (그리기 횟수는 그대로)
-  const faceGeo = rich
-    ? mergeGeometries([
-        new THREE.BoxGeometry(0.66, 0.58, 0.6),
-        box(0.07, 0.15, 0.12, -0.35, -0.04, -0.03),
-        box(0.07, 0.15, 0.12, 0.35, -0.04, -0.03),
-      ])
-    : new THREE.BoxGeometry(0.66, 0.58, 0.6);
-  const face = new THREE.Mesh(faceGeo, skinMat);
+  const face = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.58, 0.6), skinMat);
   face.position.y = 0.29;
   face.castShadow = true;
 
   const hairTop = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.26, 0.66), hairMat);
   hairTop.position.set(0, 0.56, 0);
   hairTop.castShadow = true;
-  // rich: 통짜 판 대신 짧은 단발 — 목덜미가 보이고 머리끝이 들쭉날쭉하다 (한 덩어리로 합침)
-  const hairBack = new THREE.Mesh(
-    rich
-      ? mergeGeometries([
-          box(0.72, 0.3, 0.18, 0, 0.1, 0), // 뒤통수
-          box(0.2, 0.1, 0.16, -0.25, -0.09, 0), // 머리끝: 왼쪽
-          box(0.24, 0.15, 0.17, 0, -0.11, 0.005), // 가운데(조금 길게)
-          box(0.2, 0.08, 0.16, 0.25, -0.08, 0), // 오른쪽
-          box(0.06, 0.25, 0.2, -0.345, 0.08, -0.13), // 옆머리
-          box(0.06, 0.25, 0.2, 0.345, 0.08, -0.13),
-        ])
-      : new THREE.BoxGeometry(0.72, 0.5, 0.18),
-    hairMat
-  );
+  const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.5, 0.18), hairMat);
   hairBack.position.set(0, 0.28, 0.26);
   hairBack.castShadow = true;
   const fringe = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.13, 0.08), hairMat);
@@ -336,15 +313,6 @@ function createCharacterModel({ color, hair = 0x26314d, player = false, rich = f
   rightBlush.rotation.y = Math.PI;
 
   head.add(face, hairTop, hairBack, fringe, leftEye, rightEye, leftBrow, rightBrow, smile, leftBlush, rightBlush);
-  if (rich) {
-    // 머릿결: 뒤통수에 한 줄 밝은 윤기
-    const sheen = new THREE.Color(hair).lerp(new THREE.Color(0xffffff), 0.13);
-    const shine = new THREE.Mesh(
-      mergeGeometries([box(0.34, 0.028, 0.012, -0.04, 0.44, 0.352), box(0.12, 0.022, 0.012, 0.1, 0.385, 0.352)]),
-      mat(sheen, { roughness: 0.5, emissive: sheen, emissiveIntensity: 0.16 })
-    );
-    head.add(shine);
-  }
 
   group.add(shadow, leftLeg, rightLeg, body, placket, leftArm, rightArm, head);
 
@@ -359,34 +327,9 @@ function createCharacterModel({ color, hair = 0x26314d, player = false, rich = f
     const pack = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.44, 0.22), packMat);
     pack.position.set(0, 0.78, 0.3);
     pack.castShadow = true;
-    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.06), mat(0xfca5a5, { roughness: 0.6, ...lift(0xfca5a5, 0.14) }));
+    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.06), mat(0xfca5a5, { roughness: 0.6 }));
     pocket.position.set(0, 0.68, 0.43);
     group.add(pack, pocket);
-
-    if (rich) {
-      // 모자: 꼭지 단추 + 뒤쪽 조임 끈
-      const capTrim = new THREE.Mesh(
-        mergeGeometries([box(0.15, 0.05, 0.15, 0, 0.745, 0), box(0.3, 0.04, 0.03, 0, 0.555, 0.345)]),
-        mat(0xfff1c9, { roughness: 0.5, ...lift(0xfff1c9, 0.22) })
-      );
-      head.add(capTrim);
-      // 배낭: 덮개 + 옆 주머니 (한 덩어리)
-      const packTrim = new THREE.Mesh(
-        mergeGeometries([
-          box(0.43, 0.13, 0.25, 0, 0.965, 0.3),
-          box(0.07, 0.2, 0.15, -0.235, 0.69, 0.3),
-          box(0.07, 0.2, 0.15, 0.235, 0.69, 0.3),
-        ]),
-        mat(0xc93434, { roughness: 0.62, ...lift(0xc93434, 0.18) })
-      );
-      packTrim.castShadow = true;
-      // 어두운 길에서 등이 보이도록 빛을 받는 띠
-      const band = new THREE.Mesh(
-        box(0.3, 0.04, 0.02, 0, 0.855, 0.42),
-        mat(0xfff3b0, { roughness: 0.3, emissive: new THREE.Color(0xffe08a), emissiveIntensity: 0.9 })
-      );
-      group.add(packTrim, band);
-    }
 
     const tri = new THREE.Shape();
     tri.moveTo(-0.16, 0);
@@ -951,11 +894,33 @@ function buildFountain(scene) {
   group.add(basin, water, column, orb);
   group.position.y = 0.22;
   scene.add(group);
-  // 뒤에서 보기에서 시야를 가릴 때 비쳐 보이게 하려고 재질을 돌려준다 (분수대만 쓰는 재질)
-  return { orb, solid: [basin.material, column.material], water: waterMat };
+  const solid = [basin.material, column.material];
+  return {
+    orb,
+    update: (t) => {
+      orb.position.y = 1.68 + Math.sin(t * 2.2) * 0.08;
+    },
+    // 시야를 가릴 때 비쳐 보이게 (분수대만 쓰는 재질)
+    setFade: (alpha, see) => {
+      for (let m = 0; m < solid.length; m += 1) {
+        const material = solid[m];
+        if (material.transparent !== see) {
+          material.transparent = see;
+          material.depthWrite = !see;
+          material.needsUpdate = true;
+        }
+        material.opacity = alpha;
+      }
+      waterMat.depthWrite = !see; // 물은 본디 비치는 재질(0.85)
+      waterMat.opacity = 0.85 * alpha;
+    },
+    // 가림 판정 치수: 기둥·물구슬(반지름·꼭대기 높이) / 수반(반지름·테두리 높이)
+    shape: { core: 0.75, top: 2.35, basin: 2.15, rim: 0.6 },
+  };
 }
 
-function buildDecorations(scene) {
+// rich(뒤에서 보기): 가까이서 보는 화면이라 광장 분수를 돌 수반 두 단 + 떨어지는 물로 바꾼다 → rich.js
+function buildDecorations(scene, rich = false) {
   const rand = mulberry32(20260704);
   const trees = [];
   const bushes = [];
@@ -1168,8 +1133,8 @@ function buildDecorations(scene) {
   }
 
   const houses = HOUSES.map(([x, z, bodyColor]) => buildHouse(scene, x, z, bodyColor));
-  const fountain = buildFountain(scene);
-  return { orb: fountain.orb, fountain, trees, treeRefs, houses };
+  const fountain = rich ? buildRichFountain(scene, tileTopAt(0, 0)) : buildFountain(scene);
+  return { fountain, trees, treeRefs, houses };
 }
 
 function disposeScene(scene, renderer) {
@@ -1187,7 +1152,12 @@ function disposeScene(scene, renderer) {
 }
 
 // 걷기 애니메이션: 팔다리 스윙 + 몸통 통통 튀는 바운스
-function applyWalkPose(parts, t, moving) {
+// opts 는 둥근 모델(rich.js)만 쓴다: { ground(발밑 땅 높이), hop(뛰어오른 높이), wave(손 흔들기) }
+function applyWalkPose(parts, t, moving, opts) {
+  if (parts.rig) {
+    poseRichCharacter(parts.rig, t, moving, opts);
+    return;
+  }
   const swing = moving ? Math.sin(t * 11) * 0.65 : 0;
   parts.leftArm.rotation.x = swing;
   parts.rightArm.rotation.x = -swing;
@@ -1251,6 +1221,7 @@ export default function GameWorld({
     const scene = new THREE.Scene();
     // 초반에는 안개가 짙고, 미션이 풀릴수록 걷힌다 (rAF에서 progress 따라 보간)
     const view3 = view === "third";
+    const rich3 = view3 && !RICH_OFF; // 둥근 캐릭터·돌 분수 (rich.js)
     const skyStart = view3 ? 0x15173a : 0xbfd6e4; // 3인칭: 어두운 안개에서 시작
     scene.background = new THREE.Color(skyStart);
     scene.fog = new THREE.Fog(skyStart, 24, 60);
@@ -1426,8 +1397,7 @@ export default function GameWorld({
         groundTexture = tex;
       },
     });
-    const decor = buildDecorations(scene);
-    const fountainOrb = decor.orb;
+    const decor = buildDecorations(scene, rich3);
 
     // 3인칭 전용: 가까이서 보면 어색한 「나무·집 통과」를 막고, 카메라와 캐릭터 사이를 가리는 것을 피한다
     const solids = []; // 나무 줄기 { x, z, r }
@@ -1575,15 +1545,16 @@ export default function GameWorld({
             if (u > 0.04) {
               const uc = Math.min(u, 1.12);
               const d = Math.hypot(px + dx * uc, pz + dz * uc);
-              // 기둥·물구슬(꼭대기 2.3): 발을 보는 시선(캐릭터 발 0 → 카메라 cy)이 그보다 낮게 지나면 몸을 가린다
-              if (d < 0.75 + slack && cy * uc < 2.35 + slack) want = 0;
+              const shape = decor.fountain.shape;
+              // 기둥·물구슬(·위 수반): 발을 보는 시선(캐릭터 발 0 → 카메라 cy)이 그 꼭대기보다 낮게 지나면 몸을 가린다
+              if (d < shape.core + slack && cy * uc < shape.top + slack) want = 0;
               else {
-                // 수반(반지름 1.8, 윗면 0.92): 캐릭터 쪽 가장자리에서 발을 보는 시선이 낮으면 다리를 덮는다
-                const R = 2.15 + slack;
+                // 아래 수반: 캐릭터 쪽 가장자리에서 발을 보는 시선이 테두리보다 낮으면 다리를 덮는다
+                const R = shape.basin + slack;
                 if (d < R) {
                   const len = Math.sqrt(len2);
                   const near = Math.max(0, uc * len - Math.sqrt(R * R - d * d));
-                  if ((cy * near) / len < 0.6 + slack * 0.5) want = 0;
+                  if ((cy * near) / len < shape.rim + slack * 0.5) want = 0;
                 }
               }
             }
@@ -1593,20 +1564,7 @@ export default function GameWorld({
         if (fo.k !== want) {
           fo.k += (want - fo.k) * 0.25;
           if (Math.abs(fo.k - want) < 0.02) fo.k = want;
-          const see = fo.k < 1;
-          const alpha = 0.14 + 0.86 * fo.k;
-          const { solid, water } = decor.fountain;
-          for (let m = 0; m < solid.length; m += 1) {
-            const material = solid[m];
-            if (material.transparent !== see) {
-              material.transparent = see;
-              material.depthWrite = !see;
-              material.needsUpdate = true;
-            }
-            material.opacity = alpha;
-          }
-          water.depthWrite = !see; // 물은 본디 비치는 재질(0.85)
-          water.opacity = 0.85 * alpha;
+          decor.fountain.setFade(0.14 + 0.86 * fo.k, fo.k < 1);
         }
       }
       for (let i = 0; i < canopies.length; i += 1) {
@@ -1677,8 +1635,9 @@ export default function GameWorld({
       });
     };
 
-    const playerChar = createCharacterModel({ color: 0xffcf5a, hair: 0x25314d, player: true, rich: view3 });
+    const playerChar = createCharacterModel({ color: 0xffcf5a, hair: 0x25314d, player: true, rich: rich3 });
     scene.add(playerChar.group);
+    const poseOpts = { ground: 0.27, hop: 0, wave: false }; // 둥근 모델 자세에 넘기는 값 (매 프레임 다시 쓴다)
     let trustLight = null;
     let lantern = null;
     let trustGlow = null;
@@ -1693,9 +1652,16 @@ export default function GameWorld({
       trustLight.position.set(0.5, 2.85, 0.85); // 등불 쪽(오른쪽 어깨 위·조금 뒤) — 카메라가 보는 등도 밝힌다
       playerChar.group.add(trustLight);
       lantern = createTrustLantern(glowTex);
-      lantern.group.position.set(0.25, 0.86, 0.36);
+      const rig = playerChar.parts.rig;
       lantern.group.rotation.z = -0.1;
-      playerChar.group.add(lantern.group);
+      if (rig) {
+        // 둥근 모델: 가방 뒤 오른쪽 모서리에 달아 윗몸과 함께 움직인다
+        lantern.group.position.set(...rig.lanternMount);
+        rig.upper.add(lantern.group);
+      } else {
+        lantern.group.position.set(0.25, 0.86, 0.36);
+        playerChar.group.add(lantern.group);
+      }
       trustGlow = new THREE.Mesh(
         new THREE.PlaneGeometry(2, 2),
         new THREE.MeshBasicMaterial({ color: 0xffe2a8, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
@@ -1748,7 +1714,7 @@ export default function GameWorld({
       group.position.set(quest.pos[0], 0.22, quest.pos[1]);
       const base = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.82, 0.28, 24), mat(quest.colorNum, { roughness: 0.62 }));
       base.castShadow = true;
-      const character = createCharacterModel({ color: quest.colorNum, hair: quest.hairNum, rich: view3 });
+      const character = createCharacterModel({ color: quest.colorNum, hair: quest.hairNum, rich: rich3, seed: questIndex, ground: 0.14 });
       character.group.visible = false;
 
       const gem = new THREE.Mesh(
@@ -2107,7 +2073,10 @@ export default function GameWorld({
         // 그룹이 걸을 때 통통 뛰어도 링은 바닥에 붙어 있게 (그룹 배율 1.04 보정)
         playerChar.parts.ring.position.y = (tileTopAt(player.x, player.z) + 0.015 - playerChar.group.position.y) / 1.04;
       }
-      applyWalkPose(playerChar.parts, t, player.moving);
+      poseOpts.ground = tileTopAt(player.x, player.z);
+      poseOpts.hop = playerChar.group.position.y;
+      poseOpts.wave = false;
+      applyWalkPose(playerChar.parts, t, player.moving, poseOpts);
 
       if (view3) {
         player.camYaw = camYaw; // 빛구슬을 「보는 쪽」으로 쏠 때 쓴다
@@ -2127,7 +2096,9 @@ export default function GameWorld({
         if (lantern) {
           const sw = player.moving ? Math.sin(t * 11) * 0.16 : Math.sin(t * 1.9) * 0.05;
           lantern.pivot.rotation.z += (sw - lantern.pivot.rotation.z) * 0.2;
-          lantern.pivot.rotation.x += ((player.moving ? -0.24 : 0) - lantern.pivot.rotation.x) * 0.1;
+          // 달릴 때 몸통이 앞으로 기울어도 등불은 아래로 늘어지고, 살짝 뒤로 끌린다
+          const lean = playerChar.parts.rig ? playerChar.parts.rig.upper.rotation.x : 0; // 윗몸이 숙인 만큼 되돌려 등불이 곧게 서게
+          lantern.pivot.rotation.x += ((player.moving ? -0.24 : 0) - lean - lantern.pivot.rotation.x) * 0.1;
         }
       } else {
         camTarget.set(player.x + 7.8, 8.4, player.z + 7.8);
@@ -2142,7 +2113,7 @@ export default function GameWorld({
       clouds.position.x = player.x * 0.7 + Math.sin(t * 0.08) * 0.8;
       clouds.position.z = player.z * 0.7;
 
-      fountainOrb.position.y = 1.68 + Math.sin(t * 2.2) * 0.08;
+      decor.fountain.update(t);
 
       // 이스터에그 반짝임: 회전·부유, 발견되면 숨김
       eggMarkers.forEach((m, i) => {
@@ -2297,7 +2268,14 @@ export default function GameWorld({
               ? Math.atan2(-dx, -dz)
               : -Math.PI * 0.75 + Math.sin(t * 0.8 + id.length) * 0.2;
             character.group.rotation.y = lerpAngle(character.group.rotation.y, targetDir, 0.06);
-            applyWalkPose(character.parts, t + id.length, false);
+            // 다가오면 잠깐 손을 흔들어 반긴다 (멀어졌다 다시 오면 또 흔든다)
+            if (distance < 6 && !entry.near) entry.waveUntil = t + 2.8;
+            if (distance < 6) entry.near = true;
+            else if (distance > 8) entry.near = false;
+            poseOpts.ground = 0.14;
+            poseOpts.hop = 0;
+            poseOpts.wave = t < (entry.waveUntil || 0);
+            applyWalkPose(character.parts, t + id.length, false, poseOpts);
           }
         } else {
           if (entry.reveal > 0 || gem.visible) {
@@ -2444,7 +2422,10 @@ export default function GameWorld({
         g.rotation.y = lerpAngle(g.rotation.y, target.dir, 0.22);
         const peerMoving = now - entry.lastMoveAt < 400;
         g.position.y = peerMoving ? Math.abs(Math.sin(t * 11)) * 0.09 : 0;
-        applyWalkPose(character.parts, t, peerMoving);
+        poseOpts.ground = tileTopAt(g.position.x, g.position.z);
+        poseOpts.hop = g.position.y;
+        poseOpts.wave = false;
+        applyWalkPose(character.parts, t, peerMoving, poseOpts);
       });
 
       if (now - lastSync > SYNC_INTERVAL) {
@@ -2522,6 +2503,7 @@ export default function GameWorld({
       mistTex?.dispose();
       glowTex?.dispose();
       ringTex?.dispose();
+      decor.fountain.dispose?.();
       disposeScene(scene, renderer);
       if (renderer.domElement.parentNode === mount) mount.removeChild(renderer.domElement);
       sceneRef.current = null;
@@ -2552,7 +2534,10 @@ export default function GameWorld({
         const character = createCharacterModel({
           color: parseInt(String(peer.color).replace("#", ""), 16) || 0x38bdf8,
           hair: peer.hair || 0x26314d,
-          rich: view === "third",
+          rich: view === "third" && !RICH_OFF,
+          // 같은 친구는 늘 같은 머리 모양·옷이 되게 아이디에서 뽑는다
+          seed: [...String(peer.id)].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) % 9973, 7),
+          ground: tileTopAt(peer.player.x, peer.player.z),
         });
         character.group.position.set(peer.player.x, 0, peer.player.z);
         world.scene.add(character.group);
